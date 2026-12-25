@@ -23,12 +23,16 @@ interface SubmissionRow {
   status: ReportStatus | null;
 }
 type IssueReport = Pick<DailyReport, "id" | "author_id" | "work_date" | "notes" | "support_request">;
-interface DelayedItem {
+/** 지연으로 보고된 작업내역이 있는 작업일보 (report_items 에는 지연 항목만 담긴다) */
+interface DelayedReport {
   id: string;
-  content: string;
-  report_id: string;
-  daily_reports: { work_date: string; author_id: string };
+  author_id: string;
+  work_date: string;
+  report_items: { id: string; content: string; sort_order: number }[];
 }
+/** 지연 일정 카드에 보여 줄 업무 수. 실제 건수는 따로 센다. */
+const OVERDUE_SHOWN = 10;
+const ISSUES_SHOWN = 8;
 interface Issue {
   key: string;
   kind: "특이사항" | "지원 요청" | "작업 지연";
@@ -52,19 +56,22 @@ export default async function DashboardPage() {
   const today = kstToday();
   const weekAgo = addDays(today, -6);
 
-  const [myReport, myTasks, events, todayReports, issueReports, delayedItems, overallRows, processRows, submissionRows, overdue, pendingReports, pendingChanges] =
+  const [myReport, myTasks, events, todayReports, issueReports, delayedReports, overallRows, processRows, submissionRows, overdue, overdueTotal, pendingReports, pendingChanges] =
     await Promise.all([
       supabase.from("daily_reports").select("id, status").eq("project_id", project.id).eq("author_id", userId).eq("work_date", today).maybeSingle<Pick<DailyReport, "id" | "status">>(),
-      supabase.from("tasks").select("*").eq("project_id", project.id).eq("assignee_id", userId).neq("status", "done").order("due_date", { nullsFirst: false }).limit(6).returns<Task[]>(),
-      supabase.from("schedule_events").select("*").eq("project_id", project.id).lte("start_date", addDays(today, 7)).gte("end_date", today).order("start_date").limit(6).returns<ScheduleEvent[]>(),
+      supabase.from("tasks").select("*").eq("project_id", project.id).eq("assignee_id", userId).neq("status", "done").order("due_date", { nullsFirst: false }).order("id").limit(6).returns<Task[]>(),
+      supabase.from("schedule_events").select("*").eq("project_id", project.id).lte("start_date", addDays(today, 7)).gte("end_date", today).order("start_date").order("id").limit(6).returns<ScheduleEvent[]>(),
       supabase.from("daily_reports").select("author_id, status").eq("project_id", project.id).eq("work_date", today).in("status", ["submitted", "approved"]).returns<Pick<DailyReport, "author_id" | "status">[]>(),
-      supabase.from("daily_reports").select("id, author_id, work_date, notes, support_request").eq("project_id", project.id).gte("work_date", weekAgo).neq("status", "draft").or("notes.not.is.null,support_request.not.is.null").order("work_date", { ascending: false }).limit(20).returns<IssueReport[]>(),
-      supabase.from("report_items").select("id, content, report_id, daily_reports!inner(work_date, author_id, status)").eq("project_id", project.id).eq("status", "delayed").gte("daily_reports.work_date", weekAgo).neq("daily_reports.status", "draft").limit(20).returns<DelayedItem[]>(),
+      supabase.from("daily_reports").select("id, author_id, work_date, notes, support_request").eq("project_id", project.id).gte("work_date", weekAgo).neq("status", "draft").or("notes.not.is.null,support_request.not.is.null").order("work_date", { ascending: false }).order("id").limit(20).returns<IssueReport[]>(),
+      // 최신 작업일부터 정해진 순서로 가져온다 (정렬 없는 limit 은 어떤 행이 올지 알 수 없다)
+      supabase.from("daily_reports").select("id, author_id, work_date, report_items!inner(id, content, sort_order)").eq("project_id", project.id).gte("work_date", weekAgo).neq("status", "draft").eq("report_items.status", "delayed").order("work_date", { ascending: false }).order("id").limit(20).returns<DelayedReport[]>(),
       // 아래는 내부 구성원 전용 (협력업체는 조회하지 않는다)
       isInternal ? supabase.rpc("project_progress", { p_project: project.id }) : null,
       isInternal ? supabase.from("process_status").select("*").eq("project_id", project.id).order("sort_order").returns<ProcessStatus[]>() : null,
       isInternal ? supabase.rpc("submission_status", { p_project: project.id, p_date: today }) : null,
-      isInternal ? supabase.from("tasks").select("*").eq("project_id", project.id).neq("status", "done").lt("due_date", today).order("due_date").limit(10).returns<Task[]>() : null,
+      isInternal ? supabase.from("tasks").select("*").eq("project_id", project.id).neq("status", "done").lt("due_date", today).order("due_date").order("id").limit(OVERDUE_SHOWN).returns<Task[]>() : null,
+      // 목록은 일부만 보여 주므로 건수는 따로 센다
+      isInternal ? supabase.from("tasks").select("id", { count: "exact", head: true }).eq("project_id", project.id).neq("status", "done").lt("due_date", today) : null,
       isManager ? supabase.from("daily_reports").select("id", { count: "exact", head: true }).eq("project_id", project.id).eq("status", "submitted") : null,
       isManager ? supabase.from("change_requests").select("id", { count: "exact", head: true }).eq("project_id", project.id).eq("status", "pending") : null,
     ]);
@@ -75,11 +82,14 @@ export default async function DashboardPage() {
     if (r.notes?.trim()) issues.push({ key: `n-${r.id}`, kind: "특이사항", tone: "amber", text: r.notes, reportId: r.id, date: r.work_date, authorId: r.author_id });
     if (r.support_request?.trim()) issues.push({ key: `s-${r.id}`, kind: "지원 요청", tone: "blue", text: r.support_request, reportId: r.id, date: r.work_date, authorId: r.author_id });
   }
-  for (const item of delayedItems.data ?? []) {
-    issues.push({ key: `d-${item.id}`, kind: "작업 지연", tone: "red", text: item.content, reportId: item.report_id, date: item.daily_reports.work_date, authorId: item.daily_reports.author_id });
+  for (const r of delayedReports.data ?? []) {
+    for (const item of [...r.report_items].sort((a, b) => a.sort_order - b.sort_order)) {
+      issues.push({ key: `d-${item.id}`, kind: "작업 지연", tone: "red", text: item.content, reportId: r.id, date: r.work_date, authorId: r.author_id });
+    }
   }
-  issues.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  const shownIssues = issues.slice(0, 8);
+  // 최신 작업일 순, 같은 날은 키 순으로 고정해 새로고침마다 순서가 바뀌지 않게 한다
+  issues.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  const shownIssues = issues.slice(0, ISSUES_SHOWN);
 
   const overdueTasks = overdue?.data ?? [];
   const personIds = [...new Set([...shownIssues.map((i) => i.authorId), ...overdueTasks.map((t) => t.assignee_id)])];
@@ -96,7 +106,9 @@ export default async function DashboardPage() {
   const missing = submissions.filter((s) => !s.status || s.status === "draft" || s.status === "revision_requested");
   const workerCount = new Set((todayReports.data ?? []).map((r) => r.author_id)).size;
   const reviewCount = (pendingReports?.count ?? 0) + (pendingChanges?.count ?? 0);
-  const delayCount = delayedProcesses.length + overdueTasks.length;
+  // 건수 조회가 실패하면 적어도 목록에 보이는 만큼은 센다
+  const overdueCount = Math.max(overdueTotal?.count ?? 0, overdueTasks.length);
+  const delayCount = delayedProcesses.length + overdueCount;
 
   const report = myReport.data;
   const canContinue = !report || report.status === "draft" || report.status === "revision_requested";
@@ -212,7 +224,7 @@ export default async function DashboardPage() {
 
             {/* 지연 일정 */}
             <Card>
-              <CardHeader title="지연 일정" description={`공정 ${delayedProcesses.length}건 · 업무 ${overdueTasks.length}건`} />
+              <CardHeader title="지연 일정" description={`공정 ${delayedProcesses.length}건 · 업무 ${overdueCount}건`} action={overdueCount > 0 ? <MoreLink href="/tasks?scope=all" label="업무" /> : undefined} />
               {delayCount === 0 ? (
                 <EmptyState title="지연된 일정이 없습니다" />
               ) : (
@@ -244,11 +256,16 @@ export default async function DashboardPage() {
                       </Link>
                     </li>
                   ))}
+                  {overdueCount > overdueTasks.length && (
+                    <li className="px-4 py-2.5 text-xs text-gray-500 md:px-5" data-testid="overdue-more">
+                      기한이 가장 오래 지난 업무 {overdueTasks.length}건만 표시합니다. 외 {overdueCount - overdueTasks.length}건은 업무 목록에서 확인해 주세요.
+                    </li>
+                  )}
                 </ul>
               )}
             </Card>
 
-            <IssuesCard issues={shownIssues} personName={personName} className="lg:col-span-2" />
+            <IssuesCard issues={shownIssues} more={issues.length - shownIssues.length} personName={personName} className="lg:col-span-2" />
             <TasksCard tasks={myTasks.data ?? []} today={today} />
             <EventsCard events={events.data ?? []} today={today} className="lg:col-span-2" />
           </div>
@@ -257,7 +274,7 @@ export default async function DashboardPage() {
         // 협력업체: 본인 업무와 본인 작업일보 중심의 화면
         <div className="grid gap-4 lg:grid-cols-2">
           <TasksCard tasks={myTasks.data ?? []} today={today} />
-          <IssuesCard issues={shownIssues} personName={personName} title="내 작업일보의 특이사항" />
+          <IssuesCard issues={shownIssues} more={issues.length - shownIssues.length} personName={personName} title="내 작업일보의 특이사항" />
           <EventsCard events={events.data ?? []} today={today} title="내 일정" />
         </div>
       )}
@@ -265,10 +282,13 @@ export default async function DashboardPage() {
   );
 }
 
-function IssuesCard({ issues, personName, className, title = "주요 이슈" }: { issues: Issue[]; personName: Map<string, string>; className?: string; title?: string }) {
+function IssuesCard({ issues, more = 0, personName, className, title = "주요 이슈" }: { issues: Issue[]; more?: number; personName: Map<string, string>; className?: string; title?: string }) {
   return (
     <Card className={className}>
-      <CardHeader title={title} description="최근 7일 작업일보의 특이사항·지원 요청·지연 보고" />
+      <CardHeader
+        title={title}
+        description={`최근 7일 작업일보의 특이사항·지원 요청·지연 보고${more > 0 ? ` · 최근 ${issues.length}건만 표시` : ""}`}
+      />
       {issues.length === 0 ? (
         <EmptyState title="보고된 이슈가 없습니다" />
       ) : (

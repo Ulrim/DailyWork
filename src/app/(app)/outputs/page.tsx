@@ -10,6 +10,7 @@ import { ITEM_STATUS } from "@/lib/constants";
 import {
   addDays, addMonths, endOfMonth, formatDate, formatMinutes, formatShortDate, isDateString, startOfMonth, startOfWeek, today,
 } from "@/lib/dates";
+import { fetchAll, fetchByIds } from "@/lib/paging";
 import { requireInternal } from "@/lib/session";
 import type { ConsolidatedReport, ProcessStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -52,18 +53,22 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
   const progressEnd = to > now ? now : to;
 
   const [reportRes, processRes, statusRes, startRes, endRes, consolidatedRes] = await Promise.all([
-    supabase
-      .from("daily_reports")
-      .select(
-        "id, author_id, work_date, work_minutes, notes, support_request, next_day_plan, report_items(process_id, sort_order, content, result, quantity, unit, status)",
-      )
-      .eq("project_id", project.id)
-      .eq("status", "approved")
-      .gte("work_date", from)
-      .lte("work_date", to)
-      .order("work_date")
-      .limit(5000)
-      .returns<ReportRow[]>(),
+    // 월간 보고서는 1,000건을 넘을 수 있으므로 나눠서 끝까지 읽는다 (정렬은 유일한 id 로 끝나야 한다)
+    fetchAll<ReportRow>((start, end) =>
+      supabase
+        .from("daily_reports")
+        .select(
+          "id, author_id, work_date, work_minutes, notes, support_request, next_day_plan, report_items(process_id, sort_order, content, result, quantity, unit, status)",
+        )
+        .eq("project_id", project.id)
+        .eq("status", "approved")
+        .gte("work_date", from)
+        .lte("work_date", to)
+        .order("work_date")
+        .order("id")
+        .range(start, end)
+        .returns<ReportRow[]>(),
+    ),
     supabase.from("processes").select("id, name, sort_order").eq("project_id", project.id).order("sort_order"),
     supabase.from("process_status").select("*").eq("project_id", project.id).order("sort_order").returns<ProcessStatus[]>(),
     supabase.rpc("project_progress", { p_project: project.id, p_as_of: addDays(from, -1) }),
@@ -72,12 +77,18 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
       ? supabase.from("consolidated_reports").select("*").eq("project_id", project.id).eq("report_date", date).maybeSingle<ConsolidatedReport>()
       : null,
   ]);
-  const rows = reportRes.data ?? [];
+  const rows = reportRes.data;
+  // 일부만 읽힌 채 집계하면 합계가 틀린 보고서가 완성본처럼 보이므로 화면에 분명히 알린다
+  const incomplete = reportRes.error
+    ? "작업일보를 모두 불러오지 못했습니다. 아래 집계는 일부만 반영되었을 수 있으니 새로고침 후 다시 확인해 주세요."
+    : reportRes.truncated
+      ? `작업일보가 너무 많아 앞의 ${rows.length.toLocaleString("ko-KR")}건만 집계했습니다. 기간을 나눠 확인해 주세요.`
+      : null;
   const authorIds = [...new Set(rows.map((r) => r.author_id))];
-  const { data: authors } = authorIds.length
-    ? await supabase.from("profiles").select("id, full_name, company").in("id", authorIds)
-    : { data: [] };
-  const author = new Map((authors ?? []).map((a) => [a.id as string, a as { full_name: string; company: string | null }]));
+  const { data: authors } = await fetchByIds<{ id: string; full_name: string; company: string | null }>(authorIds, (ids, start, end) =>
+    supabase.from("profiles").select("id, full_name, company").in("id", ids).order("id").range(start, end),
+  );
+  const author = new Map(authors.map((a) => [a.id, a]));
 
   const agg = aggregateReports({
     from,
@@ -129,6 +140,12 @@ export default async function OutputsPage({ searchParams }: { searchParams: Prom
           ))}
         </div>
         <DateNav basePath="/outputs" query={{ type }} date={date} prev={prev} next={next} label={navLabel} />
+
+        {incomplete && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-800" data-testid="outputs-incomplete">
+            {incomplete}
+          </p>
+        )}
 
         <Doc>
           <DocTitle

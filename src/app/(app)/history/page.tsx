@@ -7,11 +7,14 @@ import { Card, CardBody } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/form";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { formatDateTime, isDateString } from "@/lib/dates";
+import { isRangeEnd } from "@/lib/paging";
 import { requireManager } from "@/lib/session";
 
 export const metadata: Metadata = { title: "변경 이력" };
 
 const PAGE_SIZE = 50;
+/** 주소로 지정할 수 있는 마지막 쪽. 너무 깊은 OFFSET 조회로 DB 에 부담을 주지 않도록 막는다. */
+const MAX_PAGE = 2000;
 
 interface AuditLog {
   id: number;
@@ -37,21 +40,26 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
   const from = isDateString(params.from) ? params.from : "";
   const to = isDateString(params.to) ? params.to : "";
   const includeGlobal = isExecutive && params.global === "1";
-  const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
+  const page = Math.min(MAX_PAGE, Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1));
 
-  let query = supabase.from("audit_logs").select("*", { count: "exact" });
+  // 전체 건수(count: exact)는 이력이 쌓이면 제한 시간을 넘기므로 세지 않는다.
+  // 한 건을 더 읽어 다음 쪽이 있는지만 확인한다.
+  let query = supabase.from("audit_logs").select("*");
   query = includeGlobal ? query.or(`project_id.eq.${project.id},project_id.is.null`) : query.eq("project_id", project.id);
   if (table) query = query.eq("table_name", table);
   if (action) query = query.eq("action", action);
   if (from) query = query.gte("created_at", `${from}T00:00:00+09:00`);
   if (to) query = query.lte("created_at", `${to}T23:59:59.999+09:00`);
-  const { data, count } = await query
+  const { data, error: queryError } = await query
     .order("id", { ascending: false })
-    .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE - 1)
+    .range((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
     .returns<AuditLog[]>();
-  const logs = data ?? [];
-  const total = count ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  // 마지막 쪽을 지난 주소로 들어온 경우는 오류가 아니라 빈 쪽으로 본다
+  const error = page > 1 && isRangeEnd(queryError) ? null : queryError;
+  if (error) console.error("[변경 이력 조회 오류]", error.code, error.message);
+  const fetched = data ?? [];
+  const hasNext = fetched.length > PAGE_SIZE && page < MAX_PAGE;
+  const logs = fetched.slice(0, PAGE_SIZE);
 
   // 식별자를 이름으로 바꾸기 위한 조회
   const personIds = new Set<string>();
@@ -127,7 +135,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
-      <PageHeader title="변경 이력" description={`${project.name} · 데이터 등록·수정·삭제 및 승인 기록 (총 ${total.toLocaleString("ko-KR")}건)`} />
+      <PageHeader title="변경 이력" description={`${project.name} · 데이터 등록·수정·삭제 및 승인 기록`} />
 
       <Card className="mb-4">
         <CardBody>
@@ -173,8 +181,17 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
       </Card>
 
       <Card>
-        {logs.length === 0 ? (
-          <EmptyState title="변경 이력이 없습니다" description="조건에 맞는 기록이 없습니다." />
+        {error ? (
+          // 조회 실패를 '이력 없음'으로 보여 주면 기록이 사라진 것처럼 보인다
+          <div className="px-4 py-10 text-center" role="alert" data-testid="history-error">
+            <p className="text-sm font-medium text-red-700">변경 이력을 불러오지 못했습니다.</p>
+            <p className="mt-1 text-sm text-gray-500">기간이나 대상을 좁혀 다시 조회해 주세요. 계속되면 관리자에게 문의해 주세요.</p>
+          </div>
+        ) : logs.length === 0 ? (
+          <EmptyState
+            title="변경 이력이 없습니다"
+            description={page > 1 ? "이 쪽에는 기록이 없습니다. 이전 쪽으로 돌아가 주세요." : "조건에 맞는 기록이 없습니다."}
+          />
         ) : (
           <ul className="divide-y divide-gray-100" data-testid="history-list">
             {logs.map((log) => {
@@ -217,7 +234,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
         )}
       </Card>
 
-      {pages > 1 && (
+      {(page > 1 || hasNext) && (
         <nav className="mt-4 flex items-center justify-center gap-3" aria-label="페이지">
           {page > 1 ? (
             <Button variant="outline" size="sm" asChild>
@@ -226,10 +243,10 @@ export default async function HistoryPage({ searchParams }: { searchParams: Prom
           ) : (
             <Button variant="outline" size="sm" disabled>이전</Button>
           )}
-          <span className="text-sm text-gray-700">
-            {page} / {pages}
+          <span className="text-sm text-gray-700" data-testid="history-page">
+            {page}쪽 · {PAGE_SIZE}건씩
           </span>
-          {page < pages ? (
+          {hasNext ? (
             <Button variant="outline" size="sm" asChild>
               <Link href={href({ page: String(page + 1) })}>다음</Link>
             </Button>

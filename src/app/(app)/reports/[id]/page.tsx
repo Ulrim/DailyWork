@@ -2,6 +2,7 @@ import { ChevronLeft } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { OtherProjectNotice } from "@/components/reports/other-project-notice";
 import { ReportActions } from "@/components/reports/report-actions";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -20,7 +21,16 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
   const { supabase, userId, isManager } = session;
 
   const { data: report } = await supabase.from("daily_reports").select("*").eq("id", id).maybeSingle<DailyReport>();
-  if (!report || report.project_id !== session.project.id) notFound();
+  if (!report) notFound();
+  if (report.project_id !== session.project.id) {
+    // 사업장을 바꾼 뒤 열린 화면: 영문 404 대신 안내와 돌아갈 길을 보여 준다
+    return (
+      <OtherProjectNotice
+        projectName={session.projects.find((p) => p.id === report.project_id)?.name ?? null}
+        currentName={session.project.name}
+      />
+    );
+  }
 
   const [items, photos, reviews, changes, processes] = await Promise.all([
     supabase.from("report_items").select("*").eq("report_id", id).order("sort_order").returns<ReportItem[]>(),
@@ -126,11 +136,21 @@ export default async function ReportDetailPage({ params }: { params: Promise<{ i
           <CardBody>
             <ul className="grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5">
               {photoViews.map((photo) => (
-                <li key={photo.id} className="aspect-square overflow-hidden rounded-lg bg-gray-100">
-                  <a href={photo.url} target="_blank" rel="noreferrer">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={photo.url} alt={photo.caption ?? "현장 사진"} className="size-full object-cover" loading="lazy" />
-                  </a>
+                <li key={photo.id}>
+                  <figure>
+                    <a href={photo.url} target="_blank" rel="noreferrer" className="block aspect-square overflow-hidden rounded-lg bg-gray-100">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={photo.url}
+                        alt={photo.caption ? `현장 사진: ${photo.caption}` : "현장 사진"}
+                        className="size-full object-cover"
+                        loading="lazy"
+                      />
+                    </a>
+                    {photo.caption && (
+                      <figcaption className="mt-1 break-words text-xs leading-snug text-gray-700">{photo.caption}</figcaption>
+                    )}
+                  </figure>
                 </li>
               ))}
             </ul>

@@ -4,7 +4,23 @@ import { redirect } from "next/navigation";
 import { UserManager, type UserRow } from "@/components/admin/user-manager";
 import { PageHeader } from "@/components/ui/misc";
 import { getSession } from "@/lib/session";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type { Profile, ProjectMember } from "@/lib/types";
+
+/**
+ * 계정별 최근 로그인 시각 (회장·대표이사 화면 전용). 인증 서버의 정보라 서버 권한으로 읽는다.
+ * 부가 정보이므로 실패하면 표시하지 않는다.
+ */
+async function lastSignIns(): Promise<Map<string, string | null> | null> {
+  try {
+    const { data, error } = await createAdminClient().auth.admin.listUsers({ page: 1, perPage: 1000 });
+    if (error) throw error;
+    return new Map(data.users.map((u) => [u.id, u.last_sign_in_at ?? null]));
+  } catch (error) {
+    console.error("[최근 로그인 조회 오류]", error instanceof Error ? error.message : error);
+    return null;
+  }
+}
 
 export const metadata: Metadata = { title: "계정 관리" };
 
@@ -21,7 +37,10 @@ export default async function UsersPage() {
   // 회장·대표이사는 전체 계정, 현장관리자는 현재 사업장 구성원만 본다 (RLS 도 같은 범위로 제한한다)
   let query = supabase.from("profiles").select("*").order("full_name");
   if (!isExecutive) query = query.in("id", [...roleOf.keys()]);
-  const { data: profiles } = await query.returns<Profile[]>();
+  const [{ data: profiles }, signIns] = await Promise.all([
+    query.returns<(Profile & { must_change_password?: boolean })[]>(),
+    isExecutive ? lastSignIns() : null,
+  ]);
 
   const users: UserRow[] = (profiles ?? [])
     .filter((p) => isExecutive || roleOf.has(p.id))
@@ -35,6 +54,9 @@ export default async function UsersPage() {
       global_role: p.global_role,
       is_active: p.is_active,
       project_role: roleOf.get(p.id) ?? null,
+      must_change_password: p.must_change_password === true,
+      // undefined: 표시하지 않음(권한 없음·조회 실패), null: 로그인한 적 없음
+      last_sign_in_at: signIns ? (signIns.get(p.id) ?? null) : undefined,
     }));
 
   return (

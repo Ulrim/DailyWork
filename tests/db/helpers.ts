@@ -32,13 +32,14 @@ export async function asUser<T>(userId: string | null, fn: (q: Query) => Promise
 
 export async function createUser(
   name: string,
-  opts: { globalRole?: "chairman" | "ceo"; active?: boolean; company?: string } = {},
+  opts: { globalRole?: "chairman" | "ceo"; active?: boolean; company?: string; createdBy?: string } = {},
 ): Promise<string> {
   const id = randomUUID();
-  await sql("insert into auth.users (id, email, raw_user_meta_data) values ($1, $2, $3)", [
+  await sql("insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data) values ($1, $2, $3, $4)", [
     id,
     `${id}@test.local`,
     JSON.stringify({ full_name: name, company: opts.company ?? "컬리버" }),
+    JSON.stringify(opts.createdBy ? { created_by: opts.createdBy } : {}),
   ]);
   if (opts.globalRole) await sql("update profiles set global_role = $2 where id = $1", [id, opts.globalRole]);
   if (opts.active === false) await sql("update profiles set is_active = false where id = $1", [id]);
@@ -157,3 +158,32 @@ export const submit = (userId: string, reportId: string) =>
 
 export const review = (userId: string, reportId: string, decision: string, comment: string | null = null) =>
   asUser(userId, (q) => q("select review_report($1, $2, $3)", [reportId, decision, comment]));
+
+/** 승인된 작업일보의 수정 요청을 만들고 요청 ID 를 돌려준다. */
+export async function requestChange(userId: string, reportId: string, reason = "내용 정정"): Promise<string> {
+  const [row] = await asUser(userId, (q) => q("select request_report_change($1, $2) as id", [reportId, reason]));
+  return row.id as string;
+}
+
+export const reviewChange = (userId: string, requestId: string, approve: boolean, comment: string | null = null) =>
+  asUser(userId, (q) => q("select review_change_request($1, $2, $3)", [requestId, approve, comment]));
+
+/** 작성 → 제출 → 승인까지 한 번에 처리하고 작업일보 ID 를 돌려준다. */
+export async function approvedReport(
+  f: Fixture,
+  authorId: string,
+  workDate: string,
+  item: Record<string, unknown>,
+  reviewerId: string = f.manager,
+): Promise<string> {
+  const id = await createReport(f, authorId, workDate, item);
+  await submit(authorId, id);
+  await review(reviewerId, id, "approved");
+  return id;
+}
+
+/** 승인된 작업일보의 승인을 수정 요청 절차로 취소한다. */
+export async function revokeApproval(f: Fixture, authorId: string, reportId: string, reviewerId: string = f.manager) {
+  const requestId = await requestChange(authorId, reportId);
+  await reviewChange(reviewerId, requestId, true);
+}

@@ -18,14 +18,15 @@
 
 - Next.js 16 (App Router) · TypeScript · Tailwind CSS 4 · shadcn/ui 방식 컴포넌트 · Pretendard
 - Supabase (PostgreSQL, Auth, Storage) — 권한의 기준은 PostgreSQL RLS
-- 한국어 UI, Asia/Seoul 기준, PC·모바일 반응형, 홈 화면 설치(PWA manifest)
+- 한국어 UI, Asia/Seoul 기준, PC·모바일 반응형, 홈 화면 설치(PWA manifest·아이콘)
+- 배포: Vercel(서울 리전 `icn1`, `vercel.json`) + Supabase(서울). 보안 헤더(CSP 등)는 `next.config.ts`
 
 ## 빠른 시작
 
 ```bash
 npm install
 # 로컬 Supabase 준비: docs/LOCAL_DEV.md (Supabase CLI 또는 Docker 없는 dev-stack)
-cp .env.example .env.local     # 값 채우기, APP_ENV=development
+cp .env.example .env.local     # 값 채우기, APP_ENV=development 로 변경
 npm run seed:dev               # 테스트 계정·예시 데이터 (운영에서는 실행되지 않음)
 npm run dev                    # http://localhost:3000
 ```
@@ -38,11 +39,14 @@ npm run dev                    # http://localhost:3000
 supabase/migrations/   DB 마이그레이션 (테이블, 권한 함수, 트리거, RLS, 저장소 정책)
 src/app/(app)/         로그인 후 화면 (대시보드, 작업일보, 업무, 캘린더, 공정, 보고서, 관리)
 src/app/login/         로그인
+src/app/privacy/       개인정보 처리 안내 (로그인 없이 열림)
+src/app/api/health/    상태 확인 주소 (/api/health, /api/health?deep=1)
 src/components/        화면 컴포넌트 (ui: 공통, layout: 사이드바·상단바·하단 메뉴)
 src/lib/               세션·권한 컨텍스트, Supabase 클라이언트, 입력 검증, 날짜 처리
+public/icons/          홈 화면·브라우저 아이콘 (icon.svg 원본에서 만든 PNG)
 scripts/               초기 관리자 생성, 테스트 데이터, 백업·복원, 로컬 스택
 tests/                 unit(계산·검증), db(권한·업무 규칙), e2e(브라우저)
-docs/                  배포, 백업·복원, 로컬 개발, 테스트, 설계서
+docs/                  배포, 운영, 백업·복원, 개인정보 처리방침 템플릿, 로컬 개발, 테스트, 설계서
 ```
 
 ## 명령어
@@ -59,11 +63,19 @@ docs/                  배포, 백업·복원, 로컬 개발, 테스트, 설계�
 
 ## 문서
 
-- [배포 매뉴얼](docs/DEPLOYMENT.md) — Supabase 프로젝트, 마이그레이션, 환경변수, 초기 관리자 계정, 배포
-- [백업 및 복원](docs/BACKUP_RESTORE.md)
+- [배포 매뉴얼](docs/DEPLOYMENT.md) — Supabase 프로젝트·인증 설정, 마이그레이션, 환경변수, 초기 관리자 계정, Vercel 배포, 모니터링
+- [운영 가이드](docs/OPERATIONS.md) — 계정 발급·퇴사자 처리, 비밀번호 초기화, 사업장 추가, 장애 확인 순서, 정기 점검, 마이그레이션 반영
+- [백업 및 복원](docs/BACKUP_RESTORE.md) — PostgreSQL 17 클라이언트 필요
+- [개인정보 처리방침 템플릿](docs/PRIVACY_POLICY_TEMPLATE.md) — 회사가 빈칸을 채우고 법률 검토 후 확정해야 한다
 - [로컬 개발 환경](docs/LOCAL_DEV.md)
 - [테스트](docs/TESTING.md)
 - [설계서](docs/superpowers/specs/2026-11-24-culiver-field-management-design.md)
+
+## 운영 전 확인
+
+- 환경변수는 `.env.example` 참고. 실제 값이 든 `.env*` 파일, 백업 결과물(`backups/`, `*.dump`), 테스트 산출물(`test-results/`)은 커밋되지 않는다.
+- 검색엔진 수집을 막고(`robots.txt`, `X-Robots-Tag`), 다른 사이트에 끼워 넣을 수 없게 한다(`X-Frame-Options`, CSP).
+- Vercel Hobby 플랜은 비상업적 용도 전용이다. 회사 업무용 운영은 Pro 플랜을 쓴다(배포 매뉴얼 6-1).
 
 ## 확장 방향
 

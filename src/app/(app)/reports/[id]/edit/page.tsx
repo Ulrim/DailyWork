@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
+import { OtherProjectNotice } from "@/components/reports/other-project-notice";
 import { ReportForm } from "@/components/reports/report-form";
 import { PageHeader } from "@/components/ui/misc";
 import { formatDate, formatTime, today } from "@/lib/dates";
@@ -14,7 +15,16 @@ export default async function EditReportPage({ params }: { params: Promise<{ id:
   const session = await requireProject();
   const { supabase } = session;
   const { data: report } = await supabase.from("daily_reports").select("*").eq("id", id).maybeSingle<DailyReport>();
-  if (!report || report.project_id !== session.project.id) notFound();
+  if (!report) notFound();
+  if (report.project_id !== session.project.id) {
+    // 사업장을 바꾼 뒤 열린 화면: 영문 404 대신 안내와 돌아갈 길을 보여 준다
+    return (
+      <OtherProjectNotice
+        projectName={session.projects.find((p) => p.id === report.project_id)?.name ?? null}
+        currentName={session.project.name}
+      />
+    );
+  }
   if (report.author_id !== session.userId || !["draft", "revision_requested"].includes(report.status)) {
     redirect(`/reports/${id}`);
   }
@@ -38,7 +48,10 @@ export default async function EditReportPage({ params }: { params: Promise<{ id:
     <>
       <PageHeader title="작업일보 수정" description={`${formatDate(report.work_date)} · ${session.profile.full_name}`} />
       <ReportForm
+        key={`${session.project.id}:${report.id}`}
         projectId={session.project.id}
+        userId={session.userId}
+        serverUpdatedAt={report.updated_at}
         today={today()}
         options={options}
         initialPhotos={await signPhotos(supabase, photos.data ?? [])}

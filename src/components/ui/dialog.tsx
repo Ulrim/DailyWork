@@ -27,6 +27,8 @@ export function DialogContent({
       <DialogPrimitive.Content
         className={cn(
           "fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-2xl bg-white p-5 shadow-xl",
+          // 아이폰 홈 표시줄 영역만큼 아래 여백을 더해 마지막 버튼이 가려지지 않게 한다
+          "pb-[calc(1.25rem+env(safe-area-inset-bottom))] md:pb-5",
           "md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl",
           className,
         )}

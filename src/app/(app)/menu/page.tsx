@@ -32,6 +32,11 @@ export default async function MenuPage() {
           ))}
         </ul>
       </Card>
+      <p className="mt-4 px-1 text-center text-xs text-gray-500">
+        <Link href="/privacy" className="underline underline-offset-2">
+          개인정보 처리 안내
+        </Link>
+      </p>
     </>
   );
 }

@@ -160,7 +160,7 @@ test("관리자: 계정 발급 → 로그인 → 사용 중지 → 로그인 거
   await page.fill("#new-email", email);
   await page.fill("#new-password", "short");
   await page.locator("#new-password").evaluate((el) => el.removeAttribute("minlength"));
-  await page.getByRole("dialog").getByRole("button", { name: /만들기|등록|생성/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "계정 만들기", exact: true }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("8자 이상");
   await page.fill("#new-password", "E2e-Pass!2026");
   // 화면을 조작해 현장관리자 역할을 보내도 서버가 거부한다
@@ -168,16 +168,32 @@ test("관리자: 계정 발급 → 로그인 → 사용 중지 → 로그인 거
     el.add(new Option("현장관리자", "site_manager"));
   });
   await page.locator("#new-role").selectOption("site_manager");
-  await page.getByRole("dialog").getByRole("button", { name: /만들기|등록|생성/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "계정 만들기", exact: true }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText("현장팀·협력업체 계정만");
   await page.locator("#new-role").selectOption("site_worker");
-  await page.getByRole("dialog").getByRole("button", { name: /만들기|등록|생성/ }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "계정 만들기", exact: true }).click();
   await expect(page.getByTestId("user-list").getByText(email)).toBeVisible();
 
   // 새 계정으로 로그인
+  // 새 계정은 첫 로그인 때 비밀번호를 바꿔야 다른 화면을 쓸 수 있다
   const fresh = await browser.newContext();
   const user = await fresh.newPage();
-  await login(user, email, "E2e-Pass!2026");
+  await user.goto("/login");
+  await user.fill("#email", email);
+  await user.fill("#password", "E2e-Pass!2026");
+  await user.getByRole("button", { name: "로그인" }).click();
+  await expect(user).toHaveURL(/\/admin\/account/);
+  await user.goto("/dashboard");
+  await expect(user).toHaveURL(/\/admin\/account/);
+  await user.locator("#pw-current").fill("E2e-Pass!2026");
+  await user.locator("#pw-next").fill("E2e-New!2027");
+  await user.locator("#pw-confirm").fill("E2e-New!2027");
+  await user.getByRole("button", { name: "비밀번호 변경" }).click();
+  // 변경이 끝나면 대시보드로 이동하고, 이후에는 다른 화면을 쓸 수 있다
+  await expect(user).toHaveURL(/\/dashboard$/);
+  await user.goto("/reports");
+  await expect(user).toHaveURL(/\/reports$/);
+  await user.goto("/dashboard");
   await expect(user.getByText("E2E신규").first()).toBeVisible();
   await fresh.close();
 
@@ -189,7 +205,7 @@ test("관리자: 계정 발급 → 로그인 → 사용 중지 → 로그인 거
   const denied = await blocked.newPage();
   await denied.goto("/login");
   await denied.fill("#email", email);
-  await denied.fill("#password", "E2e-Pass!2026");
+  await denied.fill("#password", "E2e-New!2027");
   await denied.getByRole("button", { name: "로그인" }).click();
   await expect(denied.locator("form [role=alert]")).toContainText("사용이 중지된 계정");
   await expect(denied).toHaveURL(/\/login/);

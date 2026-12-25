@@ -22,7 +22,8 @@ create policy report_photos_object_select on storage.objects for select to authe
     )
   );
 
--- 업로드/삭제: 작성중·보완 요청 상태인 본인 작업일보에만
+-- 업로드/삭제: 작성중·보완 요청 상태인 본인 작업일보에만.
+-- 업로드는 작업일보 폴더당 파일 수도 제한한다 (can_upload_report_photo: 40개 미만일 때만 허용).
 create policy report_photos_object_insert on storage.objects for insert to authenticated
   with check (
     bucket_id = 'report-photos'
@@ -30,7 +31,7 @@ create policy report_photos_object_insert on storage.objects for insert to authe
       select 1 from public.daily_reports r
       where r.id::text = (storage.foldername(name))[2]
         and r.project_id::text = (storage.foldername(name))[1]
-        and public.can_edit_report(r.id)
+        and public.can_upload_report_photo(r.id)
     )
   );
 

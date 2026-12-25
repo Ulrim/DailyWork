@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Card, CardBody } from "@/components/ui/card";
 import { getSession } from "@/lib/session";
@@ -15,9 +16,9 @@ export default async function NoProjectPage() {
             : "현장관리자에게 사업장 배정을 요청해 주세요."}
         </p>
         {session.isExecutive && (
-          <a href="/admin/projects" className="mt-4 inline-block font-semibold text-brand-700 underline">
+          <Link href="/admin/projects" className="mt-4 inline-block font-semibold text-brand-700 underline">
             사업장 관리로 이동
-          </a>
+          </Link>
         )}
       </CardBody>
     </Card>

@@ -15,6 +15,12 @@ end $$;
 
 grant usage on schema public to anon, authenticated, service_role;
 
+-- Supabase 는 public 스키마에 새로 만드는 테이블·함수·시퀀스의 권한을 anon/authenticated/service_role 에
+-- 기본 부여한다. 마이그레이션이 이 기본값을 제대로 거두는지 검증할 수 있도록 똑같이 흉내 낸다.
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+
 create schema auth;
 grant usage on schema auth to anon, authenticated, service_role;
 
@@ -22,6 +28,7 @@ create table auth.users (
   id uuid primary key default gen_random_uuid(),
   email text unique,
   raw_user_meta_data jsonb not null default '{}'::jsonb,
+  raw_app_meta_data jsonb not null default '{}'::jsonb,
   created_at timestamptz not null default now()
 );
 

@@ -6,6 +6,8 @@ import { changeMyPassword, updateMyProfile } from "@/app/(app)/admin/account/act
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { Field, FormError, FormNotice, Input } from "@/components/ui/form";
+import { cn } from "@/lib/utils";
+import { PASSWORD_HINT } from "@/lib/validation";
 
 interface ProfileValues {
   full_name: string;
@@ -14,7 +16,7 @@ interface ProfileValues {
   position: string;
 }
 
-export function AccountForm({ initial }: { initial: ProfileValues }) {
+export function AccountForm({ initial, mustChangePassword = false }: { initial: ProfileValues; mustChangePassword?: boolean }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [profile, setProfile] = useState(initial);
@@ -61,7 +63,8 @@ export function AccountForm({ initial }: { initial: ProfileValues }) {
         </CardBody>
       </Card>
 
-      <Card>
+      {/* 비밀번호 변경이 필요한 계정에는 비밀번호 변경을 먼저(모바일에서 위쪽에) 보여 준다 */}
+      <Card className={cn(mustChangePassword && "order-first border-amber-300")}>
         <CardHeader title="비밀번호 변경" />
         <CardBody>
           <form
@@ -75,13 +78,15 @@ export function AccountForm({ initial }: { initial: ProfileValues }) {
                 const result = await changeMyPassword(passwords.current, passwords.next);
                 if (result.ok) setPasswords({ current: "", next: "", confirm: "" });
                 setPasswordMessage(result.ok ? { notice: "비밀번호를 변경했습니다." } : { error: result.error });
+                // 임시 비밀번호를 바꾼 사용자는 바로 업무 화면으로 보낸다
+                if (result.ok && mustChangePassword) router.replace("/dashboard");
               });
             }}
           >
-            <Field label="현재 비밀번호" htmlFor="pw-current" required>
+            <Field label="현재 비밀번호" htmlFor="pw-current" required hint={mustChangePassword ? "관리자에게 받은 임시 비밀번호를 입력해 주세요." : undefined}>
               <Input id="pw-current" type="password" autoComplete="current-password" value={passwords.current} onChange={setPw("current")} required />
             </Field>
-            <Field label="새 비밀번호" htmlFor="pw-next" required hint="8자 이상">
+            <Field label="새 비밀번호" htmlFor="pw-next" required hint={PASSWORD_HINT}>
               <Input id="pw-next" type="password" autoComplete="new-password" value={passwords.next} onChange={setPw("next")} minLength={8} maxLength={72} required />
             </Field>
             <Field label="새 비밀번호 확인" htmlFor="pw-confirm" required>

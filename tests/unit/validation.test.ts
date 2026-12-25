@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDays, today } from "@/lib/dates";
 import {
-  eventSchema, firstIssue, processSchema, projectSchema, reportSchema, taskSchema, userCreateSchema,
+  eventSchema, firstIssue, passwordSchema, processSchema, projectSchema, reportSchema, taskSchema, userCreateSchema,
 } from "@/lib/validation";
 
 const report = (patch: Record<string, unknown> = {}) => ({
@@ -80,9 +80,21 @@ describe("기타 입력 검증", () => {
     expect(message(eventSchema, { title: "회의", start_date: "2026-11-10", end_date: "2026-11-09", event_type: "meeting" })).toMatch(/종료일/);
     expect(projectSchema.parse({ code: "gh-sf-01", name: "고흥", status: "active" }).code).toBe("GH-SF-01");
     expect(message(projectSchema, { code: "한글", name: "고흥", status: "active" })).toMatch(/코드/);
-    const user = { email: "A@Culiver.Test", password: "12345678", full_name: "홍길동", role: "site_worker" };
+    const user = { email: "A@Culiver.Test", password: "culiver2026", full_name: "홍길동", role: "site_worker" };
     expect(userCreateSchema.parse(user).email).toBe("a@culiver.test");
     expect(message(userCreateSchema, { ...user, password: "1234" })).toMatch(/8자 이상/);
+    expect(message(userCreateSchema, { ...user, password: "12345678" })).toMatch(/영문과 숫자/);
     expect(message(userCreateSchema, { ...user, role: "admin" })).not.toBeNull();
+  });
+
+  it("비밀번호: 8자 이상이며 영문과 숫자를 모두 포함해야 한다", () => {
+    expect(message(passwordSchema, "abc123")).toMatch(/8자 이상/);
+    expect(message(passwordSchema, "12345678")).toMatch(/영문과 숫자/);
+    expect(message(passwordSchema, "abcdefgh")).toMatch(/영문과 숫자/);
+    expect(message(passwordSchema, "비밀번호12345678")).toMatch(/영문과 숫자/);
+    expect(message(passwordSchema, `a1${"x".repeat(71)}`)).toMatch(/72자 이내/);
+    expect(message(passwordSchema, 12345678)).not.toBeNull();
+    expect(passwordSchema.parse("Culiver!2026")).toBe("Culiver!2026");
+    expect(passwordSchema.parse("abcd1234")).toBe("abcd1234");
   });
 });

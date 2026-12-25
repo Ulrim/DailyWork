@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/blob-report/
 
 # next.js
 /.next/
@@ -30,8 +33,13 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files: 실제 값이 든 파일은 커밋하지 않는다. 변수 목록만 담은 .env.example 은 커밋한다.
 .env*
+!.env.example
+
+# 백업 결과물 (DB 덤프·현장 사진: 개인정보와 계정 정보가 들어 있다)
+/backups/
+*.dump
 
 # vercel
 .vercel

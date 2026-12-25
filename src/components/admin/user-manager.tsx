@@ -1,6 +1,6 @@
 "use client";
 
-import { Search, UserPlus, UserRoundPlus } from "lucide-react";
+import { KeyRound, Search, UserPlus, UserRoundPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, useTransition } from "react";
 import {
@@ -13,7 +13,10 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, FormError, FormNotice, Input, Select } from "@/components/ui/form";
 import { EmptyState } from "@/components/ui/misc";
 import { GLOBAL_ROLE_LABEL, ROLE_LABEL, type Tone } from "@/lib/constants";
+import { formatDateTime } from "@/lib/dates";
 import type { ActionResult, GlobalRole, ProjectRole } from "@/lib/types";
+import { PASSWORD_HINT } from "@/lib/validation";
+import { generateTempPassword } from "./temp-password";
 
 export interface UserRow {
   id: string;
@@ -25,6 +28,10 @@ export interface UserRow {
   global_role: GlobalRole | null;
   is_active: boolean;
   project_role: ProjectRole | null;
+  /** 임시 비밀번호 상태 (다음 로그인 때 비밀번호를 바꿔야 한다) */
+  must_change_password: boolean;
+  /** 최근 로그인 시각. undefined 면 표시하지 않는다 (회장·대표이사에게만 제공). null 은 로그인 기록 없음. */
+  last_sign_in_at?: string | null;
 }
 
 const ROLE_TONE: Record<string, Tone> = {
@@ -115,12 +122,18 @@ export function UserManager({
                     <span className="text-[15px] font-semibold text-gray-900">{user.full_name}</span>
                     {roleBadge(user)}
                     {!user.is_active && <Badge tone="red">사용 중지</Badge>}
+                    {user.is_active && user.must_change_password && <Badge tone="amber">임시 비밀번호</Badge>}
                     {user.id === me && <Badge tone="gray">본인</Badge>}
                   </div>
                   <p className="mt-0.5 break-all text-sm text-gray-600">{user.email}</p>
                   <p className="mt-0.5 text-xs text-gray-500">
                     {[user.company, user.position, user.phone].filter(Boolean).join(" · ") || "소속 정보 없음"}
                   </p>
+                  {user.last_sign_in_at !== undefined && (
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      최근 로그인: {user.last_sign_in_at ? formatDateTime(user.last_sign_in_at) : "기록 없음"}
+                    </p>
+                  )}
                 </div>
                 {user.id !== me && (isExecutive || user.project_role === "site_worker" || user.project_role === "partner") && (
                   <Button variant="outline" size="sm" onClick={() => setSelectedId(user.id)} aria-label={`${user.full_name} 관리`}>
@@ -146,6 +159,42 @@ export function UserManager({
   );
 }
 
+/** 비밀번호 입력란 + 임시 비밀번호 생성 버튼. 생성한 값은 그대로 보이므로 당사자에게 전달할 수 있다. */
+function PasswordInput({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id?: string;
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex gap-2">
+      <Input
+        id={id}
+        aria-label={label}
+        type="text"
+        autoComplete="off"
+        autoCapitalize="none"
+        spellCheck={false}
+        className="min-w-0 font-mono"
+        placeholder={PASSWORD_HINT}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        minLength={8}
+        maxLength={72}
+        required
+      />
+      <Button type="button" variant="outline" className="shrink-0 px-3" onClick={() => onChange(generateTempPassword())}>
+        <KeyRound /> 임시 비밀번호 생성
+      </Button>
+    </div>
+  );
+}
+
 function roleOptions(isExecutive: boolean, hasProject: boolean) {
   const options: { value: string; label: string }[] = [];
   if (hasProject) {
@@ -166,7 +215,7 @@ function CreateDialog({ isExecutive, hasProject, onDone }: { isExecutive: boolea
     setForm((f) => ({ ...f, [key]: e.target.value }));
 
   return (
-    <DialogContent title="계정 만들기" description="만든 계정의 이메일과 초기 비밀번호를 당사자에게 전달해 주세요.">
+    <DialogContent title="계정 만들기" description="만든 계정의 이메일과 초기 비밀번호를 당사자에게 전달해 주세요. 당사자는 첫 로그인 때 비밀번호를 바꿔야 합니다.">
       <form
         className="space-y-3"
         onSubmit={(e) => {
@@ -180,8 +229,8 @@ function CreateDialog({ isExecutive, hasProject, onDone }: { isExecutive: boolea
         <Field label="이메일 (로그인 아이디)" htmlFor="new-email" required>
           <Input id="new-email" type="email" inputMode="email" autoComplete="off" value={form.email} onChange={set("email")} required />
         </Field>
-        <Field label="초기 비밀번호" htmlFor="new-password" required hint="8자 이상">
-          <Input id="new-password" type="text" autoComplete="off" value={form.password} onChange={set("password")} minLength={8} maxLength={72} required />
+        <Field label="초기 비밀번호" htmlFor="new-password" required hint={`${PASSWORD_HINT}. 만들기 전에 적어 두세요.`}>
+          <PasswordInput id="new-password" value={form.password} onChange={(password) => setForm((f) => ({ ...f, password }))} />
         </Field>
         <Field label="역할" htmlFor="new-role" required hint={hasProject ? "사업장 역할은 현재 선택된 사업장에 적용됩니다." : undefined}>
           <Select id="new-role" value={form.role} onChange={set("role")}>
@@ -344,25 +393,30 @@ function ManageDialog({ user, isExecutive, hasProject }: { user: UserRow; isExec
 
         <Section title="비밀번호 초기화">
           <form
-            className="flex gap-2"
+            className="space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
+              const issued = password;
               run(async () => {
-                const result = await resetUserPassword(user.id, password);
+                const result = await resetUserPassword(user.id, issued);
                 if (result.ok) setPassword("");
                 return result;
-              }, "비밀번호를 변경했습니다. 새 비밀번호를 당사자에게 전달해 주세요.");
+              }, `비밀번호를 초기화했습니다. 새 비밀번호 ${issued} 를 당사자에게 전달해 주세요. 기존 로그인은 모두 해제되며, 당사자는 로그인 후 비밀번호를 바꿔야 합니다.`);
             }}
           >
-            <Input aria-label="새 비밀번호" type="text" autoComplete="off" placeholder="새 비밀번호 (8자 이상)" value={password} onChange={(e) => setPassword(e.target.value)} minLength={8} maxLength={72} required />
-            <Button type="submit" variant="secondary" className="shrink-0" disabled={pending}>초기화</Button>
+            <PasswordInput label="새 비밀번호" value={password} onChange={setPassword} />
+            <Button type="submit" variant="secondary" className="w-full" disabled={pending}>비밀번호 초기화</Button>
           </form>
         </Section>
 
         <Section title="계정 상태">
           <div className="flex items-center justify-between gap-3">
             <p className="text-sm text-gray-600">
-              {user.is_active ? "사용 중인 계정입니다." : "사용이 중지된 계정입니다. 로그인할 수 없습니다."}
+              {user.is_active
+                ? user.must_change_password
+                  ? "사용 중인 계정입니다. 임시 비밀번호 상태로, 다음 로그인 때 비밀번호를 바꿔야 합니다."
+                  : "사용 중인 계정입니다."
+                : "사용이 중지된 계정입니다. 로그인할 수 없습니다."}
             </p>
             {user.is_active ? (
               <Button

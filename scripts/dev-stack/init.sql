@@ -16,6 +16,18 @@ end $$;
 grant anon, authenticated, service_role to authenticator;
 grant usage on schema public to anon, authenticated, service_role;
 
+-- Supabase 는 public 스키마에 새로 만드는 테이블·함수·시퀀스의 권한을 anon/authenticated/service_role 에
+-- 기본 부여한다. 마이그레이션이 이 기본값을 제대로 거두는지 확인할 수 있도록 똑같이 흉내 낸다.
+-- (이 파일은 기동할 때마다 실행되므로, 마이그레이션 적용 전인 새 DB 에서만 설정한다)
+do $$
+begin
+  if to_regclass('public.profiles') is null then
+    alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+    alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+  end if;
+end $$;
+
 create schema if not exists auth authorization supabase_auth_admin;
 grant usage on schema auth to anon, authenticated, service_role;
 alter role supabase_auth_admin set search_path = auth;

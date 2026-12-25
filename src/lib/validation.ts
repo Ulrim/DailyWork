@@ -140,7 +140,13 @@ export const projectSchema = z
   });
 export type ProjectInput = z.input<typeof projectSchema>;
 
-const password = z.string().min(8, "비밀번호는 8자 이상이어야 합니다.").max(72);
+/** 비밀번호 규칙: 8자 이상(최대 72자), 영문과 숫자를 모두 포함 */
+export const PASSWORD_HINT = "8자 이상, 영문과 숫자를 모두 포함";
+const password = z
+  .string()
+  .min(8, "비밀번호는 8자 이상이어야 합니다.")
+  .max(72, "비밀번호는 72자 이내로 입력해 주세요.")
+  .refine((v) => /[A-Za-z]/.test(v) && /\d/.test(v), "비밀번호는 영문과 숫자를 모두 포함해야 합니다.");
 
 export const userCreateSchema = z.object({
   email: z.string().trim().toLowerCase().email("이메일 형식이 올바르지 않습니다."),

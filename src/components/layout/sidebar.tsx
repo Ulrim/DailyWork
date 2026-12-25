@@ -55,6 +55,11 @@ export function Sidebar({ items, counts }: { items: NavItem[]; counts: Record<st
           );
         })}
       </nav>
+      <div className="border-t border-brand-800 px-5 py-3 text-[11px] text-brand-400">
+        <Link href="/privacy" className="hover:text-brand-100 hover:underline">
+          개인정보 처리 안내
+        </Link>
+      </div>
     </aside>
   );
 }

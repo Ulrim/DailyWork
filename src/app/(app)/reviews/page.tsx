@@ -2,11 +2,13 @@ import { ChevronRight } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { DateNav } from "@/components/reviews/date-nav";
+import { RemindButton } from "@/components/reviews/remind-button";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { REPORT_STATUS, ROLE_LABEL } from "@/lib/constants";
 import { addDays, formatDate, formatDateTime, formatMinutes, isDateString, today } from "@/lib/dates";
+import { fetchAll, fetchByIds } from "@/lib/paging";
 import { requireManager } from "@/lib/session";
 import type { ChangeRequest, DailyReport, ProjectRole, ReportStatus } from "@/lib/types";
 
@@ -30,37 +32,53 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   const date = isDateString(params.date) ? params.date : now;
 
   const [pendingRes, changesRes, statusRes] = await Promise.all([
-    supabase
-      .from("daily_reports")
-      .select("*, report_items(content, sort_order)")
-      .eq("project_id", project.id)
-      .eq("status", "submitted")
-      .order("submitted_at")
-      .returns<Pending[]>(),
-    supabase
-      .from("change_requests")
-      .select("*")
-      .eq("project_id", project.id)
-      .eq("status", "pending")
-      .order("created_at")
-      .returns<ChangeRequest[]>(),
+    // 검토 대기 건수가 잘리지 않도록 끝까지 읽는다 (정렬은 유일한 id 로 끝나야 한다)
+    fetchAll<Pending>((from, to) =>
+      supabase
+        .from("daily_reports")
+        .select("*, report_items(content, sort_order)")
+        .eq("project_id", project.id)
+        .eq("status", "submitted")
+        .order("submitted_at")
+        .order("id")
+        .range(from, to)
+        .returns<Pending[]>(),
+    ),
+    fetchAll<ChangeRequest>((from, to) =>
+      supabase
+        .from("change_requests")
+        .select("*")
+        .eq("project_id", project.id)
+        .eq("status", "pending")
+        .order("created_at")
+        .order("id")
+        .range(from, to)
+        .returns<ChangeRequest[]>(),
+    ),
     supabase.rpc("submission_status", { p_project: project.id, p_date: date }),
   ]);
-  const pending = pendingRes.data ?? [];
-  const changes = changesRes.data ?? [];
+  const pending = pendingRes.data;
+  const changes = changesRes.data;
+  const loadFailed = !!(pendingRes.error || changesRes.error);
   const statusRows = (statusRes.data ?? []) as StatusRow[];
 
   const changeReportIds = [...new Set(changes.map((c) => c.report_id))];
   const personIds = [...new Set([...pending.map((r) => r.author_id), ...changes.map((c) => c.requester_id)])];
   const [people, changeReports] = await Promise.all([
-    personIds.length ? supabase.from("profiles").select("id, full_name, company").in("id", personIds) : null,
-    changeReportIds.length ? supabase.from("daily_reports").select("id, work_date").in("id", changeReportIds) : null,
+    fetchByIds<{ id: string; full_name: string; company: string | null }>(personIds, (ids, from, to) =>
+      supabase.from("profiles").select("id, full_name, company").in("id", ids).order("id").range(from, to),
+    ),
+    fetchByIds<{ id: string; work_date: string }>(changeReportIds, (ids, from, to) =>
+      supabase.from("daily_reports").select("id, work_date").in("id", ids).order("id").range(from, to),
+    ),
   ]);
-  const person = new Map((people?.data ?? []).map((p) => [p.id as string, p as { full_name: string; company: string | null }]));
-  const workDate = new Map((changeReports?.data ?? []).map((r) => [r.id as string, r.work_date as string]));
+  const person = new Map(people.data.map((p) => [p.id, p]));
+  const workDate = new Map(changeReports.data.map((r) => [r.id, r.work_date]));
 
   const submittedCount = statusRows.filter((r) => r.status === "submitted" || r.status === "approved").length;
   const approvedCount = statusRows.filter((r) => r.status === "approved").length;
+  // 알림 대상: 제출·승인된 작업일보가 없는 사람 (알림을 보내는 본인은 제외 — DB 함수와 같은 기준)
+  const remindable = statusRows.filter((r) => r.status !== "submitted" && r.status !== "approved" && r.user_id !== userId).length;
   const summary = [
     { label: "대상 인원", value: statusRows.length, tone: "text-gray-900" },
     { label: "제출", value: submittedCount, tone: "text-sky-700" },
@@ -72,6 +90,11 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
     <>
       <PageHeader title="검토함" description="제출된 작업일보와 수정 요청을 검토합니다." />
       <div className="space-y-4">
+        {loadFailed && (
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-800">
+            검토 목록을 모두 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.
+          </p>
+        )}
         <Card>
           <CardHeader title={`검토 대기 ${pending.length}건`} description="작업일보를 열어 승인하거나 보완을 요청합니다." />
           {pending.length === 0 ? (
@@ -148,6 +171,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
                     </div>
                   ))}
                 </dl>
+                <RemindButton key={date} date={date} missing={date > now ? 0 : remindable} />
                 {statusRows.length === 0 ? (
                   <EmptyState title="대상 인원이 없습니다" />
                 ) : (

@@ -18,6 +18,7 @@ export interface Profile {
   position: string | null;
   global_role: GlobalRole | null;
   is_active: boolean;
+  must_change_password: boolean;
   created_at: string;
 }
 

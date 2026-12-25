@@ -15,6 +15,7 @@ export const TABLE_LABEL: Record<string, string> = {
   consolidated_reports: "통합일보",
   projects: "사업장",
   profiles: "계정",
+  accounts: "계정 처리",
 };
 
 export const ACTION_LABEL: Record<string, { label: string; tone: Tone }> = {
@@ -24,6 +25,9 @@ export const ACTION_LABEL: Record<string, { label: string; tone: Tone }> = {
 };
 
 export const FIELD_LABEL: Record<string, string> = {
+  event: "처리 내용",
+  must_change_password: "비밀번호 변경 필요",
+  created_by: "발급자",
   status: "상태",
   work_date: "작업일",
   start_time: "시작시간",

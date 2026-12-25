@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { EventDialog } from "@/components/calendar/event-dialog";
+import { loadProjectPeople } from "@/components/tasks/people";
+import { PersonFilter } from "@/components/tasks/person-filter";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardBody, CardHeader } from "@/components/ui/card";
@@ -9,9 +11,11 @@ import { EVENT_TYPE, REPORT_STATUS, TASK_STATUS, type Tone } from "@/lib/constan
 import {
   addDays, addMonths, dayOfWeek, eachDay, endOfMonth, formatDate, formatShortDate, isDateString, startOfMonth, startOfWeek, today,
 } from "@/lib/dates";
+import { fetchAll, fetchByIds } from "@/lib/paging";
 import { requireProject } from "@/lib/session";
 import type { DailyReport, ScheduleEvent, Task } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { uuidSchema } from "@/lib/validation";
 
 export const metadata: Metadata = { title: "캘린더" };
 
@@ -27,7 +31,7 @@ const WEEKDAYS = ["월", "화", "수", "목", "금", "토", "일"];
 export default async function CalendarPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string; view?: string; day?: string }>;
+  searchParams: Promise<{ month?: string; view?: string; day?: string; person?: string }>;
 }) {
   const session = await requireProject();
   const { supabase, project, userId, isManager, isInternal } = session;
@@ -44,56 +48,78 @@ export default async function CalendarPage({
   const gridEnd = addDays(startOfWeek(last), 6);
   const days = eachDay(gridStart, gridEnd);
 
-  let eventQuery = supabase
-    .from("schedule_events")
-    .select("*")
-    .eq("project_id", project.id)
-    .lte("start_date", gridEnd)
-    .gte("end_date", gridStart)
-    .order("start_date");
-  eventQuery = view === "mine" ? eventQuery.eq("owner_id", userId) : eventQuery.or(`owner_id.is.null,owner_id.eq.${userId}`);
-  let taskQuery = supabase
-    .from("tasks")
-    .select("*")
-    .eq("project_id", project.id)
-    .gte("due_date", gridStart)
-    .lte("due_date", gridEnd)
-    .order("due_date");
-  if (view === "mine") taskQuery = taskQuery.eq("assignee_id", userId);
+  // 개인별 보기: 관리자만, 이 사업장 구성원(또는 경영진)으로 확인된 사람만 받는다
+  const people = isManager ? await loadProjectPeople(supabase, project.id, { withExecutives: true }) : [];
+  const person = isManager && uuidSchema.safeParse(params.person).success && people.some((p) => p.id === params.person) ? params.person! : "";
+  const personLabel = person ? (people.find((p) => p.id === person)?.name ?? "") : "";
+  /** 업무·개인 일정·작업일보를 볼 대상. 개인별 보기가 아니면 본인. */
+  const subjectId = person || userId;
+  const personal = view === "mine" || !!person;
 
+  // 한 달 치가 1,000건을 넘어도 빠지지 않도록 나눠서 끝까지 읽는다 (정렬은 유일한 id 로 끝나야 한다)
   const [events, tasks, reports, processes] = await Promise.all([
-    eventQuery.returns<ScheduleEvent[]>(),
-    taskQuery.returns<Task[]>(),
-    supabase
-      .from("daily_reports")
-      .select("id, work_date, status")
-      .eq("project_id", project.id)
-      .eq("author_id", userId)
-      .gte("work_date", gridStart)
-      .lte("work_date", gridEnd)
-      .returns<Pick<DailyReport, "id" | "work_date" | "status">[]>(),
+    fetchAll<ScheduleEvent>((from, to) => {
+      const query = supabase
+        .from("schedule_events")
+        .select("*")
+        .eq("project_id", project.id)
+        .lte("start_date", gridEnd)
+        .gte("end_date", gridStart)
+        .order("start_date")
+        .order("id");
+      return (personal ? query.eq("owner_id", subjectId) : query.or(`owner_id.is.null,owner_id.eq.${userId}`)).range(from, to).returns<ScheduleEvent[]>();
+    }),
+    fetchAll<Task>((from, to) => {
+      const query = supabase
+        .from("tasks")
+        .select("*")
+        .eq("project_id", project.id)
+        .gte("due_date", gridStart)
+        .lte("due_date", gridEnd)
+        .order("due_date")
+        .order("id");
+      return (personal ? query.eq("assignee_id", subjectId) : query).range(from, to).returns<Task[]>();
+    }),
+    fetchAll<Pick<DailyReport, "id" | "work_date" | "status">>((from, to) =>
+      supabase
+        .from("daily_reports")
+        .select("id, work_date, status")
+        .eq("project_id", project.id)
+        .eq("author_id", subjectId)
+        // 다른 사람의 달력에서는 작성 중인 일보를 드러내지 않는다
+        .in("status", subjectId === userId ? ["draft", "submitted", "approved", "revision_requested"] : ["submitted", "approved", "revision_requested"])
+        .gte("work_date", gridStart)
+        .lte("work_date", gridEnd)
+        .order("work_date")
+        .order("id")
+        .range(from, to)
+        .returns<Pick<DailyReport, "id" | "work_date" | "status">[]>(),
+    ),
     supabase.from("processes").select("id, name").eq("project_id", project.id).order("sort_order"),
   ]);
-  const eventList = events.data ?? [];
-  const taskList = tasks.data ?? [];
-  const reportByDay = new Map((reports.data ?? []).map((r) => [r.work_date, r]));
+  const eventList = events.data;
+  const taskList = tasks.data;
+  const loadFailed = !!(events.error || tasks.error || reports.error);
+  const reportByDay = new Map(reports.data.map((r) => [r.work_date, r]));
   const processList = (processes.data ?? []) as { id: string; name: string }[];
 
-  const assigneeIds = [...new Set(taskList.map((t) => t.assignee_id))];
-  const { data: people } = assigneeIds.length
-    ? await supabase.from("profiles").select("id, full_name").in("id", assigneeIds)
-    : { data: [] };
-  const personName = new Map((people ?? []).map((p) => [p.id as string, p.full_name as string]));
+  const personName = new Map(people.map((p) => [p.id, p.name]));
+  const unknownIds = [...new Set(taskList.map((t) => t.assignee_id))].filter((id) => !personName.has(id));
+  const { data: others } = await fetchByIds<{ id: string; full_name: string }>(unknownIds, (ids, from, to) =>
+    supabase.from("profiles").select("id, full_name").in("id", ids).order("id").range(from, to),
+  );
+  for (const p of others) personName.set(p.id, p.full_name);
+  const reportOwner = person ? `${personLabel}님 작업일보` : "내 작업일보";
 
   const eventsOn = (d: string) => eventList.filter((e) => e.start_date <= d && e.end_date >= d);
   const tasksOn = (d: string) => taskList.filter((t) => t.due_date === d);
 
   const link = (patch: Record<string, string | undefined>) => {
-    const next: Record<string, string | undefined> = { month, view, day, ...patch };
+    const next: Record<string, string | undefined> = { month, view, day, person: person || undefined, ...patch };
     if (patch.month && !patch.day) next.day = undefined;
     const qs = Object.entries(next)
       .filter(([, v]) => v)
-      .map(([k, v]) => `${k}=${v}`)
+      .map(([k, v]) => `${k}=${encodeURIComponent(v as string)}`)
       .join("&");
     return `/calendar?${qs}`;
   };
@@ -112,15 +138,28 @@ export default async function CalendarPage({
     <>
       <PageHeader
         title="캘린더"
-        description={view === "all" ? "사업장 전체 일정" : "내 일정 · 내 업무 · 내 작업일보"}
+        description={person ? `${personLabel}님의 개인 일정 · 업무 · 작업일보` : view === "all" ? "사업장 전체 일정" : "내 일정 · 내 업무 · 내 작업일보"}
         action={<EventDialog defaultDate={day} isManager={isManager} processes={processList} />}
       />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {isInternal && (
           <>
-            <Link href={link({ view: "all" })} className={chip(view === "all")}>전체 일정</Link>
-            <Link href={link({ view: "mine" })} className={chip(view === "mine")}>내 일정</Link>
+            <Link href={link({ view: "all", person: undefined })} className={chip(!person && view === "all")}>전체 일정</Link>
+            <Link href={link({ view: "mine", person: undefined })} className={chip(!person && view === "mine")}>내 일정</Link>
+            {isManager && (
+              <PersonFilter
+                id="calendar-person"
+                label="구성원별 보기"
+                param="person"
+                basePath="/calendar"
+                query={{ month, day, view: "all" }}
+                value={person}
+                people={people.map((p) => ({ id: p.id, label: p.active ? p.label : `${p.label} · 비활성` }))}
+                allLabel="구성원별 보기"
+                className="sm:w-56"
+              />
+            )}
             <span className="mx-1 hidden h-5 w-px bg-gray-300 sm:block" />
           </>
         )}
@@ -133,6 +172,12 @@ export default async function CalendarPage({
           )}
         </div>
       </div>
+
+      {loadFailed && (
+        <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-sm font-medium text-red-800">
+          일정을 모두 불러오지 못했습니다. 새로고침 후 다시 확인해 주세요.
+        </p>
+      )}
 
       <Card className="overflow-hidden">
         <div className="grid grid-cols-7 border-b border-gray-200 bg-gray-50 text-center text-xs font-semibold text-gray-600">
@@ -177,7 +222,7 @@ export default async function CalendarPage({
                   {report && (
                     <span
                       className={cn("size-2.5 rounded-full ring-2 ring-white", DOT[REPORT_STATUS[report.status].tone])}
-                      title={`내 작업일보: ${REPORT_STATUS[report.status].label}`}
+                      title={`${reportOwner}: ${REPORT_STATUS[report.status].label}`}
                     />
                   )}
                 </div>
@@ -204,7 +249,7 @@ export default async function CalendarPage({
       </Card>
 
       <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
-        <span>내 작업일보:</span>
+        <span data-testid="report-legend">{reportOwner}:</span>
         {(Object.keys(REPORT_STATUS) as (keyof typeof REPORT_STATUS)[]).map((s) => (
           <span key={s} className="inline-flex items-center gap-1">
             <span className={cn("size-2 rounded-full", DOT[REPORT_STATUS[s].tone])} />
@@ -220,8 +265,10 @@ export default async function CalendarPage({
           action={
             dayReport ? (
               <Link href={`/reports/${dayReport.id}`} className="flex items-center gap-1.5 text-sm font-medium text-brand-700">
-                내 작업일보 <StatusBadge map={REPORT_STATUS} value={dayReport.status} />
+                {reportOwner} <StatusBadge map={REPORT_STATUS} value={dayReport.status} />
               </Link>
+            ) : person && person !== userId ? (
+              day <= now ? <Badge tone="red">작업일보 미작성</Badge> : null
             ) : day <= now ? (
               <Button variant="secondary" size="sm" asChild>
                 <Link href={`/reports/new?date=${day}`}>이 날짜 작업일보 작성</Link>
@@ -236,7 +283,7 @@ export default async function CalendarPage({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <StatusBadge map={EVENT_TYPE} value={e.event_type} />
-                  {e.owner_id && <Badge tone="gray">{e.owner_id === userId ? "개인" : "구성원 개인 일정"}</Badge>}
+                  {e.owner_id && <Badge tone="gray">{e.owner_id === userId ? "개인" : personName.get(e.owner_id) ? `${personName.get(e.owner_id)} 개인 일정` : "구성원 개인 일정"}</Badge>}
                   <span className="text-xs text-gray-500">
                     {e.start_date === e.end_date ? formatShortDate(e.start_date) : `${formatShortDate(e.start_date)} ~ ${formatShortDate(e.end_date)}`}
                   </span>

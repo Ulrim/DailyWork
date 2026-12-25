@@ -10,7 +10,13 @@ export interface PhotoView {
   url: string;
 }
 
-/** 비공개 버킷의 사진을 볼 수 있는 임시(1시간) 주소를 만든다. */
+/**
+ * 사진 임시 주소의 유효 시간(초). 작업일보 화면을 근무 시간 내내 열어 두어도
+ * 사진이 깨지지 않도록 8시간으로 둔다.
+ */
+export const PHOTO_URL_TTL = 8 * 60 * 60;
+
+/** 비공개 버킷의 사진을 볼 수 있는 임시(8시간) 주소를 만든다. */
 export async function signPhotos(
   supabase: SessionContext["supabase"],
   photos: Pick<ReportPhoto, "id" | "storage_path" | "caption">[],
@@ -18,7 +24,7 @@ export async function signPhotos(
   if (photos.length === 0) return [];
   const { data } = await supabase.storage.from(PHOTO_BUCKET).createSignedUrls(
     photos.map((p) => p.storage_path),
-    3600,
+    PHOTO_URL_TTL,
   );
   const urls = new Map((data ?? []).map((d) => [d.path, d.signedUrl]));
   return photos.map((p) => ({ ...p, url: urls.get(p.storage_path) ?? "" })).filter((p) => p.url);

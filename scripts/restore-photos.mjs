@@ -7,6 +7,10 @@ import { createClient } from "@supabase/supabase-js";
 
 const BUCKET = "report-photos";
 const dir = process.argv[2] ?? "backups/photos";
+if (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  console.error("NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY 환경변수가 필요합니다. 예) node --env-file=.env.production.local ...");
+  process.exit(1);
+}
 const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });

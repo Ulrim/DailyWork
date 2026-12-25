@@ -2,23 +2,52 @@
 //
 //   node --env-file=.env.local scripts/seed-dev.mjs --confirm
 //
-// 안전장치: APP_ENV 가 development/staging 이고 --confirm 을 붙였을 때만 동작하며,
-//           이미 사업장이 하나라도 있으면 중단한다.
+// 안전장치: (1) APP_ENV 가 development/staging 이고 (2) --confirm 을 붙였으며
+//           (3) Supabase 주소가 로컬(localhost/127.0.0.1)이거나, 원격이면 SEED_ALLOW_REMOTE 가 그 호스트와 정확히 같고
+//           (4) 계정과 사업장이 하나도 없는 빈 DB 일 때만 동작한다.
+// 원격(스테이징)에서는 저장소에 공개된 공통 비밀번호를 쓰지 않는다: SEED_PASSWORD 를 지정하거나, 없으면 무작위로 만들어 한 번 출력한다.
+import crypto from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 
+const fail = (message) => {
+  console.error(message);
+  process.exit(1);
+};
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY;
 const env = process.env.APP_ENV;
 if (!["development", "staging"].includes(env ?? "")) {
-  console.error(`APP_ENV=${env ?? "(없음)"}: 테스트 데이터는 development/staging 환경에서만 넣을 수 있습니다.`);
-  process.exit(1);
+  fail(`APP_ENV=${env ?? "(없음)"}: 테스트 데이터는 development/staging 환경에서만 넣을 수 있습니다.`);
 }
-if (!process.argv.includes("--confirm")) {
-  console.error("테스트 데이터를 넣으려면 --confirm 을 붙여 실행하세요.");
-  process.exit(1);
+if (!process.argv.includes("--confirm")) fail("테스트 데이터를 넣으려면 --confirm 을 붙여 실행하세요.");
+if (!url || !anonKey || !serviceKey) {
+  fail("NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY 환경변수가 필요합니다.");
 }
-const SEED_PASSWORD = "Culiver!2026";
+
+// APP_ENV 는 설정 파일을 복사하다 잘못 남을 수 있으므로, 실제로 접속할 주소를 직접 확인한다
+let host;
+try {
+  host = new URL(url).hostname;
+} catch {
+  fail(`NEXT_PUBLIC_SUPABASE_URL 값이 올바른 주소가 아닙니다: ${url}`);
+}
+const isLocal = host === "localhost" || host === "127.0.0.1";
+if (!isLocal && process.env.SEED_ALLOW_REMOTE !== host) {
+  fail(
+    `대상 Supabase(${host})는 로컬이 아닙니다. 테스트 데이터를 넣지 않습니다.\n` +
+      `스테이징 프로젝트가 맞다면 SEED_ALLOW_REMOTE=${host} 를 지정해 다시 실행하세요. 운영 프로젝트에는 절대 실행하지 마세요.`,
+  );
+}
+
+const LOCAL_PASSWORD = "Culiver!2026"; // 로컬 전용 (E2E 테스트가 사용한다)
+let SEED_PASSWORD = LOCAL_PASSWORD;
+if (!isLocal) {
+  SEED_PASSWORD = process.env.SEED_PASSWORD || `${crypto.randomBytes(12).toString("base64url")}a1`;
+  if (SEED_PASSWORD === LOCAL_PASSWORD || SEED_PASSWORD.length < 12 || !/[A-Za-z]/.test(SEED_PASSWORD) || !/\d/.test(SEED_PASSWORD)) {
+    fail("SEED_PASSWORD 는 12자 이상이며 영문과 숫자를 포함해야 하고, 로컬용 공통 비밀번호와 달라야 합니다.");
+  }
+}
 const opts = { auth: { autoRefreshToken: false, persistSession: false } };
 const admin = createClient(url, serviceKey, opts);
 
@@ -30,10 +59,10 @@ const kst = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul" });
 const day = (offset) => kst.format(new Date(Date.now() + offset * 86400000));
 
 const existing = check(await admin.from("projects").select("id").limit(1), "사업장 확인");
-if (existing.length > 0) {
-  console.error("이미 데이터가 있는 DB 입니다. 테스트 데이터를 넣지 않습니다.");
-  process.exit(1);
-}
+if (existing.length > 0) fail("이미 데이터가 있는 DB 입니다. 테스트 데이터를 넣지 않습니다.");
+// 사업장이 없어도 계정이 있으면(예: 초기 관리자만 만든 운영 DB) 넣지 않는다
+const existingUsers = check(await admin.auth.admin.listUsers({ page: 1, perPage: 1 }), "계정 확인");
+if (existingUsers.users.length > 0) fail("이미 계정이 있는 DB 입니다. 테스트 데이터를 넣지 않습니다.");
 
 // 1) 계정 -------------------------------------------------------------------
 const accounts = [
@@ -101,7 +130,7 @@ const processes = check(
 );
 const proc = Object.fromEntries(processes.map((p) => [p.name, p.id]));
 // 과거 실적 기록의 날짜를 현실적으로 맞춘다
-for (const [name, , s, e, progress] of processDefs) {
+for (const [name, , , e, progress] of processDefs) {
   if (progress > 0) {
     check(
       await admin.from("process_progress_logs").update({ log_date: progress === 100 ? day(e + 2) : day(-8) }).eq("process_id", proc[name]),
@@ -188,5 +217,5 @@ await report("worker2", 0, {},
   [{ process_id: proc["온실 골조"], task_id: task["A동 트러스 조립"], content: "트러스 지상 조립 6차", status: "in_progress" }],
   "draft");
 
-console.log(`테스트 데이터를 넣었습니다. (공통 비밀번호: ${SEED_PASSWORD})`);
+console.log(`테스트 데이터를 넣었습니다. 대상: ${host} (공통 비밀번호: ${SEED_PASSWORD})`);
 for (const a of accounts) console.log(`  ${a.email.padEnd(24)} ${a.name} · ${a.position}`);

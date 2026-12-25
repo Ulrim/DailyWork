@@ -16,6 +16,10 @@ create table public.profiles (
   -- 전사 역할: chairman(회장), ceo(대표이사). 그 외 사용자는 null.
   global_role text check (global_role in ('chairman', 'ceo')),
   is_active boolean not null default true,
+  -- 관리자가 계정을 만들거나 비밀번호를 초기화하면 true. 본인이 비밀번호를 바꾸면(password_changed) false.
+  must_change_password boolean not null default false,
+  -- 이 계정을 발급한 사람. 현장관리자는 본인이 발급한 계정만 자기 사업장에 등록할 수 있다.
+  created_by uuid references public.profiles (id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -71,7 +75,9 @@ create table public.processes (
 );
 create index processes_project_idx on public.processes (project_id, sort_order);
 
--- 공정 실적률 변경 기록 (계획 대비 실적 추이)
+-- 공정 실적률 기록 (계획 대비 실적 추이). processes.progress 는 이 기록에서 산출한다.
+--   source_report_id 가 있으면 승인된 작업일보에서 온 기록(작업일보·공정당 1건, log_date = 작업일),
+--   null 이면 관리자가 공정 화면에서 직접 입력한 기록이다.
 create table public.process_progress_logs (
   id uuid primary key default gen_random_uuid(),
   project_id uuid not null references public.projects (id) on delete cascade,
@@ -84,6 +90,12 @@ create table public.process_progress_logs (
 );
 create index process_progress_logs_idx
   on public.process_progress_logs (project_id, process_id, log_date);
+create index process_progress_logs_process_idx
+  on public.process_progress_logs (process_id, log_date desc);
+-- 승인된 작업일보 1건은 공정당 기록 1건만 남긴다 (재승인 시 갱신)
+create unique index process_progress_logs_report_idx
+  on public.process_progress_logs (process_id, source_report_id)
+  where source_report_id is not null;
 
 -- ---------------------------------------------------------------------------
 -- 업무 배정
@@ -163,6 +175,14 @@ create table public.daily_reports (
   unique (project_id, author_id, work_date)
 );
 create index daily_reports_project_date_idx on public.daily_reports (project_id, work_date, status);
+create index daily_reports_author_idx on public.daily_reports (author_id, work_date);
+
+-- 작업일보가 삭제되면 그 작업일보에서 온 공정 실적 기록도 함께 지운다
+alter table public.process_progress_logs
+  add constraint process_progress_logs_source_report_id_fkey
+  foreign key (source_report_id) references public.daily_reports (id) on delete cascade;
+create index process_progress_logs_source_idx
+  on public.process_progress_logs (source_report_id) where source_report_id is not null;
 
 -- 작업내역 (작업일보 1건에 여러 건)
 create table public.report_items (
@@ -188,6 +208,7 @@ create table public.report_items (
 );
 create index report_items_report_idx on public.report_items (report_id, sort_order);
 create index report_items_process_idx on public.report_items (project_id, process_id);
+create index report_items_task_idx on public.report_items (task_id) where task_id is not null;
 
 -- 현장 사진
 create table public.report_photos (

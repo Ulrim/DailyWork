@@ -11,6 +11,8 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, FormError, Textarea } from "@/components/ui/form";
 import type { ActionResult } from "@/lib/types";
 
+const NETWORK_ERROR = "네트워크 문제로 처리하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.";
+
 type Mode = "approve" | "revision" | "change" | "change-approve" | "change-reject" | null;
 
 const DIALOG: Record<Exclude<Mode, null>, { title: string; label: string; required: boolean; confirm: string; danger?: boolean }> = {
@@ -48,13 +50,18 @@ export function ReportActions({
 
   function run(action: () => Promise<ActionResult>, after?: () => void) {
     startTransition(async () => {
-      const result = await action();
-      if (!result.ok) return setError(result.error);
-      setError(null);
-      setMode(null);
-      setComment("");
-      if (after) after();
-      else router.refresh();
+      try {
+        const result = await action();
+        if (!result || !result.ok) return setError(result?.error ?? NETWORK_ERROR);
+        setError(null);
+        setMode(null);
+        setComment("");
+        if (after) after();
+        else router.refresh();
+      } catch {
+        // 연결 끊김·서버 오류: 입력한 사유를 그대로 두고 다시 시도할 수 있게 한다
+        setError(NETWORK_ERROR);
+      }
     });
   }
 

@@ -8,6 +8,7 @@ import { Card, CardBody, CardHeader } from "@/components/ui/card";
 import { EmptyState, PageHeader, formatPercent } from "@/components/ui/misc";
 import { ITEM_STATUS, ROLE_LABEL } from "@/lib/constants";
 import { addDays, formatDate, formatDateTime, formatMinutes, isDateString, today } from "@/lib/dates";
+import { chunk, fetchByIds } from "@/lib/paging";
 import { signPhotos } from "@/lib/reports";
 import { requireInternal } from "@/lib/session";
 import type { ConsolidatedReport, ReportPhoto } from "@/lib/types";
@@ -33,17 +34,27 @@ export default async function ConsolidatedPage({ searchParams }: { searchParams:
   const reports = snapshot?.reports ?? [];
 
   const reportIds = reports.map((r) => r.report_id);
-  const { data: photoRows } = reportIds.length
-    ? await supabase
-        .from("report_photos")
-        .select("id, storage_path, caption, report_id")
-        .in("report_id", reportIds)
-        .order("created_at")
-        .returns<(ReportPhoto & { report_id: string })[]>()
-    : { data: [] };
-  const photos = await signPhotos(supabase, photoRows ?? []);
+  // 작업일보당 최대 20장이라 하루에 1,000장을 넘을 수 있다. 작업일보 묶음별로 나눠 끝까지 읽는다.
+  type PhotoRow = Pick<ReportPhoto, "id" | "storage_path" | "caption" | "report_id" | "created_at">;
+  const photoRes = await fetchByIds<PhotoRow>(reportIds, (ids, from, to) =>
+    supabase
+      .from("report_photos")
+      .select("id, storage_path, caption, report_id, created_at")
+      .in("report_id", ids)
+      .order("created_at")
+      .order("id")
+      .range(from, to)
+      .returns<PhotoRow[]>(),
+  );
+  // 묶음을 합친 뒤 등록 순서로 다시 정렬한다
+  const photoRows = [...photoRes.data].sort((a, b) =>
+    a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
+  // 서명 주소도 한 번에 너무 많이 요청하지 않도록 나눠 만든다
+  const photos = (await Promise.all(chunk(photoRows, 200).map((part) => signPhotos(supabase, part)))).flat();
+  const photosIncomplete = !!photoRes.error || photoRes.truncated || photos.length < photoRows.length;
   const authorOf = new Map(reports.map((r) => [r.report_id, r.author_name]));
-  const photoAuthor = new Map((photoRows ?? []).map((p) => [p.id, authorOf.get(p.report_id) ?? ""]));
+  const photoAuthor = new Map(photoRows.map((p) => [p.id, authorOf.get(p.report_id) ?? ""]));
 
   return (
     <>
@@ -184,8 +195,13 @@ export default async function ConsolidatedPage({ searchParams }: { searchParams:
               <p className="whitespace-pre-wrap text-sm text-gray-900" data-testid="summary-text">{row.summary || "-"}</p>
             </DocSection>
 
-            {photos.length > 0 && (
+            {(photos.length > 0 || photosIncomplete) && (
               <DocSection title={`현장 사진 ${photos.length}장`}>
+                {photosIncomplete && (
+                  <p role="alert" className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                    사진을 모두 불러오지 못했습니다. 일부만 표시되었을 수 있으니 새로고침 후 다시 확인해 주세요.
+                  </p>
+                )}
                 <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 print:grid-cols-3">
                   {photos.map((photo) => (
                     <li key={photo.id} className="avoid-break">

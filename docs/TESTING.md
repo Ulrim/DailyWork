@@ -6,6 +6,8 @@
 | DB | `npm run test:db` | 역할별 권한(RLS), 중복 제출, 상태 전환, 공정률, 통합 취합 | 로컬 PostgreSQL 16 |
 | E2E | `npm run test:e2e` | 모바일·PC 브라우저에서 실제 화면 흐름 | 로컬 스택 + 테스트 데이터 |
 
+실패한 E2E 의 화면 캡처는 `test-results/` 에 생긴다. 실제 화면이 담길 수 있으므로 커밋하지 않는다(`.gitignore` 대상).
+
 ## DB 테스트
 
 `tests/db/global-setup.ts` 가 테스트 전용 DB(`culiver_test`)를 새로 만들고 `supabase/migrations` 를 그대로 적용한 뒤,
@@ -42,15 +44,15 @@ E2E_BASE_URL=http://localhost:3000 npm run test:e2e
 | 보고서 자동 취합 | `tests/db/progress-consolidation.test.ts` "통합 작업일보·보고서 자동 취합", `tests/unit/aggregate.test.ts` / E2E: 승인 전후 통합 작업일보·일간·주간·월간 보고서 |
 | 모바일 화면 | E2E `mobile.spec.ts`(iPhone 13 크기): 하단 메뉴, 10개 화면 가로 넘침 없음, 작성·사진·제출 |
 
-## 최근 실행 결과 (2026-11-24)
+## 최근 실행 결과 (2026-12-25, 상용화 점검 후)
 
 | 구분 | 결과 |
 | --- | --- |
-| 단위 테스트 | 25건 통과 |
-| DB 테스트 | 49건 통과 |
-| E2E (개발 서버 / 운영 빌드) | 13건 통과 / 13건 통과 |
-| `npm run build`, `npm run typecheck` | 통과 |
-| 백업·복원 연습 | 로컬 DB 에서 데이터 삭제 후 복원, 빈 DB 로 계정 포함 이전, 사진 파일 복원 — 건수 일치 확인 |
+| 단위 테스트 | 34건 통과 |
+| DB 테스트 | 105건 통과 (권한, 중복 제출, 공정률 산출·되돌리기, 계정 관리 규칙, 알림, 통합 취합) |
+| E2E (운영 빌드, 보안 헤더·CSP 적용 상태) | 13건 통과 |
+| `npm run build`, `npm run typecheck`, `npm run lint` | 통과 |
+| `npm audit` | 취약점 0건 |
 
-검증 환경의 한계: 로컬 스택의 사진 저장소는 Supabase Storage 의 대체 구현이고(같은 RLS 정책 적용), 실제 Supabase 클라우드 프로젝트에는 아직 연결해 보지 않았다.
-스테이징 프로젝트를 만든 뒤 `docs/DEPLOYMENT.md` 7번 점검표로 한 번 더 확인한다.
+검증 환경의 한계: 로컬 스택의 사진 저장소는 Supabase Storage 의 대체 구현이고(같은 RLS 정책 적용), 로컬 DB 는 PostgreSQL 16 이다(Supabase 는 17).
+실제 Supabase 프로젝트에 마이그레이션을 적용한 뒤 `docs/DEPLOYMENT.md` 의 배포 후 점검표로 한 번 더 확인한다.

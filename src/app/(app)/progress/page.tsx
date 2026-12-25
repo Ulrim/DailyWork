@@ -21,6 +21,9 @@ interface LogRow {
   source_report_id: string | null;
 }
 
+/** 최근 실적 반영 기록에 보여 줄 건수 */
+const LOG_SHOWN = 8;
+
 const signed = (n: number) => `${n > 0 ? "+" : ""}${Number(n.toFixed(1))}%p`;
 const compact = (date: string) => date.slice(2).replaceAll("-", ".");
 const period = (from: string | null, to: string | null) => (from ? `${compact(from)} ~ ${to ? compact(to) : "진행 중"}` : "-");
@@ -38,10 +41,14 @@ export default async function ProgressPage() {
       .eq("project_id", project.id)
       .order("log_date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(8)
+      .order("id")
+      // 한 건을 더 읽어 뒤에 기록이 더 있는지 확인한다
+      .limit(LOG_SHOWN + 1)
       .returns<LogRow[]>(),
   ]);
   const processes = rows ?? [];
+  const logs = (logRows ?? []).slice(0, LOG_SHOWN);
+  const moreLogs = (logRows ?? []).length > LOG_SHOWN;
   const overall = (overallRows as { actual: number; planned: number; total_weight: number }[] | null)?.[0];
   const actual = Number(overall?.actual ?? 0);
   const planned = Number(overall?.planned ?? 0);
@@ -180,12 +187,15 @@ export default async function ProgressPage() {
           </Card>
 
           <Card>
-            <CardHeader title="최근 실적 반영 기록" description="승인된 작업일보 또는 관리자 직접 수정으로 기록됩니다." />
-            {(logRows ?? []).length === 0 ? (
+            <CardHeader
+              title="최근 실적 반영 기록"
+              description={`승인된 작업일보 또는 관리자 직접 수정으로 기록됩니다.${moreLogs ? ` 최근 ${LOG_SHOWN}건만 표시합니다.` : ""}`}
+            />
+            {logs.length === 0 ? (
               <EmptyState title="실적 기록이 없습니다" />
             ) : (
               <ul className="divide-y divide-gray-100">
-                {(logRows ?? []).map((log) => (
+                {logs.map((log) => (
                   <li key={log.id} className="flex items-center gap-3 px-4 py-2.5 text-sm md:px-5">
                     <span className="w-24 shrink-0 text-gray-500">{formatDate(log.log_date, false)}</span>
                     <span className="min-w-0 flex-1 truncate font-medium text-gray-900">{name.get(log.process_id) ?? "삭제된 공정"}</span>

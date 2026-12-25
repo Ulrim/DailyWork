@@ -31,7 +31,10 @@ export default async function NewReportPage({ searchParams }: { searchParams: Pr
     <>
       <PageHeader title="작업일보 작성" description={`${formatDate(date)} · ${session.profile.full_name}`} />
       <ReportForm
+        key={`${session.project.id}:${date}`}
         projectId={session.project.id}
+        userId={session.userId}
+        openedAt={new Date().toISOString()}
         today={now}
         options={await loadFormOptions(session)}
         initialPhotos={[]}
